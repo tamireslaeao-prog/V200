@@ -171,15 +171,15 @@ def extract_model_zip(zip_path: str, extract_to: str = None) -> str:
         raise
 
 
-def convert_to_gguf(model_path: str) -> str:
+def convert_to_gguf(model_path: str) -> Optional[str]:
     """
     Converte um modelo HuggingFace para formato GGUF usando a biblioteca gguf
-    
+
     Args:
         model_path: Caminho do modelo HuggingFace
-        
+
     Returns:
-        Caminho do arquivo GGUF criado
+        Caminho do arquivo GGUF criado ou None se falhar
     """
     try:
         import gguf
@@ -187,10 +187,15 @@ def convert_to_gguf(model_path: str) -> str:
         from pathlib import Path
         from transformers import AutoTokenizer, AutoModelForCausalLM
         import numpy as np
-        
+
         logger.info(f"🔧 Iniciando conversão para GGUF: {model_path}")
-        
+
+        # Validar caminho
         model_path = Path(model_path)
+        if not model_path.exists():
+            logger.error(f"❌ Modelo não encontrado: {model_path}")
+            return None
+
         gguf_path = model_path.parent / f"{model_path.name}.gguf"
         
         # Carregar modelo e tokenizer

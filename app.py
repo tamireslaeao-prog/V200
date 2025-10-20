@@ -117,21 +117,32 @@ def cleanup_memory():
         torch.cuda.synchronize()
 
 
-    def load_chat_model(model_path: str):
-        """Carrega modelo para chat otimizado"""
-        if not isinstance(model_path, str):
-            logger.error(f"❌ Erro: model_path recebido não é uma string. Tipo: {type(model_path)}, Valor: {model_path}")
+def load_chat_model(model_path: str):
+    """Carrega modelo para chat otimizado com suporte universal"""
+    if not isinstance(model_path, str):
+        logger.error(f"❌ Erro: model_path recebido não é uma string. Tipo: {type(model_path)}, Valor: {model_path}")
+        return False
+
+    try:
+        # Limpar modelo anterior
+        if app_state.get("chat_model"):
+            del app_state["chat_model"]
+            del app_state["chat_tokenizer"]
+            cleanup_memory()
+
+        logger.info(f"📦 Carregando modelo: {model_path}")
+
+        # Validar caminho
+        if not os.path.exists(model_path):
+            logger.error(f"❌ Modelo não encontrado: {model_path}")
             return False
-        try:
-            if app_state.get("chat_model"):
-                del app_state["chat_model"]
-                del app_state["chat_tokenizer"]
-                cleanup_memory()
-        
-        logger.info(f"📦 Carregando: {model_path}")
+
+        # DETECTAR FORMATO E CARREGAR
+        model_path_obj = Path(model_path)
+        file_extension = model_path_obj.suffix.lower()
 
         # GGUF
-        if model_path.endswith('.gguf'):
+        if file_extension == '.gguf' or (model_path_obj.is_file() and model_path.endswith('.gguf')):
             try:
                 from llama_cpp import Llama
                 logger.info("🔧 Carregando GGUF...")
@@ -211,7 +222,69 @@ def cleanup_memory():
                 logger.error(f"❌ Erro GGUF: {e}")
                 return False
 
-        # Hugging Face - Tentar carregar modelo SafeTensors/PyTorch
+        # ZIP - Extrair e carregar
+        elif file_extension == '.zip':
+            logger.info("📦 Detectado arquivo ZIP, extraindo...")
+            try:
+                from universal_model_loader import load_any_model
+                model, tokenizer, metadata = load_any_model(model_path)
+
+                if model and metadata.get('format') == 'gguf':
+                    # Modelo GGUF extraído do ZIP
+                    app_state['chat_model'] = model
+                    app_state['chat_tokenizer'] = tokenizer
+                    app_state['model_type'] = 'gguf'
+                    logger.info("✅ Modelo GGUF do ZIP carregado")
+                    return True
+                elif model:
+                    # Modelo HuggingFace extraído do ZIP
+                    app_state['chat_model'] = model
+                    app_state['chat_tokenizer'] = tokenizer
+                    app_state['model_type'] = 'hf'
+                    logger.info("✅ Modelo HF do ZIP carregado")
+                    return True
+                else:
+                    logger.error("❌ Não foi possível carregar modelo do ZIP")
+                    return False
+            except Exception as e:
+                logger.error(f"❌ Erro ao carregar ZIP: {e}")
+                return False
+
+        # SAFETENSORS, BIN, PT, PTH ou DIRETÓRIO
+        # Usar carregador universal
+        try:
+            from universal_model_loader import load_any_model, get_model_info
+
+            # Obter informações do modelo
+            info = get_model_info(model_path)
+            logger.info(f"📊 Informações do modelo: {info}")
+
+            if not info.get('supported', False):
+                logger.warning(f"⚠️ Formato não suportado pelo carregador universal: {info.get('format')}")
+                # Tentar fallback para HuggingFace
+            else:
+                # Tentar carregar com o sistema universal
+                try:
+                    model, tokenizer, metadata = load_any_model(
+                        model_path,
+                        torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
+                        device_map='auto',
+                        low_cpu_mem_usage=True
+                    )
+
+                    if model:
+                        app_state['chat_model'] = model
+                        app_state['chat_tokenizer'] = tokenizer
+                        app_state['model_type'] = metadata.get('format', 'hf')
+                        logger.info(f"✅ Modelo carregado via sistema universal: {metadata.get('format')}")
+                        return True
+                except Exception as e:
+                    logger.warning(f"⚠️ Carregador universal falhou: {e}, tentando HuggingFace...")
+
+        except ImportError:
+            logger.warning("⚠️ Carregador universal não disponível, usando HuggingFace")
+
+        # FALLBACK: Hugging Face - Tentar carregar modelo SafeTensors/PyTorch
         try:
             from transformers import AutoModelForCausalLM, AutoTokenizer
             logger.info("🔧 Tentando carregar como modelo HF...")
@@ -363,7 +436,7 @@ def cleanup_memory():
             return False
 
     except Exception as e:
-        logger.error(f"❌ Erro fatal: {e}")
+        logger.error(f"❌ Erro fatal ao carregar modelo: {e}")
         import traceback
         traceback.print_exc()
         return False

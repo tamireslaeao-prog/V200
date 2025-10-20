@@ -422,9 +422,13 @@ class UniversalModelLoader:
         for key, value in obj.items():
             if isinstance(key, str):
                 # Verificar se a chave parece nome de parâmetro
+                # Expandir padrões para cobrir mais arquiteturas
                 if any(pattern in key.lower() for pattern in [
-                    'weight', 'bias', 'embedding', 'linear', 'conv', 'norm', 
-                    'attention', 'layer', 'block', 'head', 'mlp', 'ffn'
+                    'weight', 'bias', 'embedding', 'linear', 'conv', 'norm',
+                    'attention', 'layer', 'block', 'head', 'mlp', 'ffn',
+                    'proj', 'query', 'key', 'value', 'gate', 'down', 'up',
+                    'ln_', 'ln1', 'ln2', 'layernorm', 'rms', 'gamma', 'beta',
+                    'wte', 'wpe', 'lm_head', 'embed', 'decoder', 'encoder'
                 ]):
                     valid_keys += 1
                 
@@ -432,12 +436,12 @@ class UniversalModelLoader:
                 if hasattr(value, 'shape') and hasattr(value, 'dtype'):
                     tensor_count += 1
         
-        # Considerar válido se pelo menos 50% das chaves parecem válidas
-        # e pelo menos 50% dos valores são tensores
+        # Considerar válido se pelo menos 20% das chaves parecem válidas
+        # e pelo menos 40% dos valores são tensores (reduzir threshold para ser mais permissivo)
         key_ratio = valid_keys / len(obj) if len(obj) > 0 else 0
         tensor_ratio = tensor_count / len(obj) if len(obj) > 0 else 0
-        
-        is_valid = key_ratio >= 0.3 and tensor_ratio >= 0.5
+
+        is_valid = key_ratio >= 0.2 and tensor_ratio >= 0.4
         
         if is_valid:
             logger.debug(f"✅ State_dict válido: {valid_keys}/{len(obj)} chaves válidas, {tensor_count}/{len(obj)} tensores")
